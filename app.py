@@ -15,8 +15,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
+# Resolve paths relative to this file so the app works from any working directory.
 ROOT = Path(__file__).resolve().parent
 PUBLIC = ROOT / "public"
+
+# Defaults can be overridden with command-line flags or environment variables.
 HOST = os.environ.get("HOST", "0.0.0.0")
 PORT = int(os.environ.get("PORT", "3000"))
 
@@ -32,6 +35,7 @@ def read_cpu():
     cpu_root = Path("/sys/devices/system/cpu")
     online_file = cpu_root / "online"
 
+    # The online file may contain ranges such as "0-3,6,7".
     def online_cpu_ids():
         spec = online_file.read_text().strip()
         ids = set()
@@ -43,6 +47,7 @@ def read_cpu():
                 ids.add(int(part))
         return sorted(ids)
 
+    # Capture the cumulative idle time for every online CPU core.
     def idle_snapshot(cpu_ids):
         snapshot = {}
         for cpu_id in cpu_ids:
@@ -66,6 +71,7 @@ def read_cpu():
         if before is None:
             return None
 
+        # Compare two snapshots one second apart to estimate utilization.
         started = time.monotonic()
         time.sleep(1.0)
         elapsed = time.monotonic() - started
@@ -86,6 +92,7 @@ def read_cpu():
         return None
 
 
+# Read battery details through the Termux:API command-line utility.
 def read_battery():
     try:
         result = subprocess.run(
@@ -100,6 +107,7 @@ def read_battery():
     return {}
 
 
+# Calculate memory usage from Linux memory information.
 def read_memory():
     try:
         values = {}
@@ -115,6 +123,7 @@ def read_memory():
         return None
 
 
+# Report storage usage for the filesystem containing the user's home folder.
 def read_storage():
     try:
         usage = shutil.disk_usage(Path.home())
@@ -126,6 +135,7 @@ def read_storage():
         return None
 
 
+# Android exposes thermal sensor readings through sysfs thermal zones.
 def read_thermal():
     zones = []
     for filename in glob.glob("/sys/class/thermal/thermal_zone*/temp"):
@@ -145,6 +155,7 @@ def read_thermal():
     return zones
 
 
+# Combine the individual readings into the JSON structure used by the dashboard.
 def status_payload():
     battery_data = read_battery()
     thermal = read_thermal()
@@ -170,6 +181,7 @@ def status_payload():
         },
         "thermal": thermal,
     }
+# Handle browser requests for the dashboard, API data, and health check.
 class Handler(BaseHTTPRequestHandler):
     server_version = "TermuxStatus/1.2"
 
@@ -185,6 +197,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
+        # Decode the requested URL path before matching routes or static files.
         path = unquote(urlsplit(self.path).path)
         if path == "/api/status":
             try:
@@ -198,6 +211,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_bytes(200, b'{"ok":true}', "application/json")
             return
 
+        # Serve files only from public/; the resolved-path check blocks traversal.
         relative = "index.html" if path == "/" else path.lstrip("/")
         target = (PUBLIC / relative).resolve()
         public_root = PUBLIC.resolve()
@@ -216,6 +230,7 @@ class Handler(BaseHTTPRequestHandler):
         print("%s - %s" % (self.address_string(), fmt % args))
 
 
+# Read optional startup flags, e.g. --host 0.0.0.0 --port 3000.
 def parse_args():
     parser = argparse.ArgumentParser(
         description="Run the Python-only Server Status dashboard."
@@ -231,6 +246,7 @@ def parse_args():
     return parser.parse_args()
 
 
+# Start the web server only when this file is run directly.
 if __name__ == "__main__":
     args = parse_args()
     print(f"Server Status dashboard: http://localhost:{args.port}")
