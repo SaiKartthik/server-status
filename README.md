@@ -1,6 +1,6 @@
 # Server Status — Python Edition
 
-A live Android/Termux dashboard served by Python. It displays battery percentage, battery/device temperature, CPU utilization, RAM, storage and system details.
+A Python-only Android/Termux dashboard showing a small set of live metrics: battery percentage and status, battery temperature, CPU utilization, memory percentage, storage percentage, and readable thermal sensor temperatures.
 
 ## Run locally on Android
 
@@ -16,30 +16,26 @@ HOST=127.0.0.1 python app.py
 
 Open http://127.0.0.1:3000 on the phone.
 
-## Public deployment / security
+## Public deployment
 
-This dashboard exposes live device telemetry, so do not publish it without access control.
+The server is read-only and does not require login. It exposes only the selected monitoring values listed above. It does not return processor model, kernel, uptime, total RAM, total storage, battery voltage, battery technology, or other battery metadata.
 
-For a public host, configure these environment variables in the hosting provider:
+Configure the hosting provider to run the Python app with:
 
 - `HOST=0.0.0.0`
-- `PORT=3000` (or the port supplied by the host)
-- `STATUS_USER` = a unique username
-- `STATUS_PASSWORD` = a long, random password
+- `PORT` set to the port supplied by the host (if required)
 
-The app refuses to start on a non-local interface if credentials are missing. The dashboard and JSON API both require HTTP Basic Authentication. Use HTTPS at the hosting provider/reverse proxy; Basic Authentication must not be sent over plain HTTP on the public internet.
-
-For phone-only access, use `HOST=127.0.0.1`. To access over a trusted LAN, use `HOST=0.0.0.0` with credentials set.
+**Privacy note:** anyone who can reach the public URL can view the current telemetry. Do not use this public unauthenticated mode if you consider live battery, CPU, memory, storage, or temperature readings private. Use HTTPS on the hosting platform.
 
 ## Metrics and troubleshooting
 
-- Battery percentage, status and battery temperature come from `termux-battery-status`. Install both the Termux:API Android app and `pkg install termux-api`, then grant requested Android permissions.
-- CPU busy percentage is calculated from two aggregate `/proc/stat` samples; the first API request waits briefly to produce an initial reading. It refreshes every two seconds.
-- Memory comes from `/proc/meminfo`.
-- Device temperature uses the battery sensor and any readable Linux thermal zones. Some Android vendors restrict thermal sensor access, so a temperature can be unavailable.
-- If a metric is unavailable, open `http://127.0.0.1:3000/api/status` locally to inspect the raw JSON response.
+- Battery percentage, charging status and battery temperature come from `termux-battery-status`. Install both the Termux:API Android app and `pkg install termux-api`, then grant requested Android permissions.
+- CPU utilization is measured from two `/proc/stat` samples over a short interval on each API request. The browser refreshes every two seconds.
+- Memory percentage is calculated from `/proc/meminfo`; storage percentage is calculated for the Termux home filesystem.
+- Device temperature uses readable thermal zones and the battery temperature sensor. Some Android vendors restrict CPU/chipset thermal sensors. Battery temperature is not the same as CPU temperature.
+- If a metric is unavailable, open `/api/status` on the dashboard host to inspect the limited JSON response.
 
 ## API
 
-- `GET /api/status` — telemetry JSON (authentication required when configured)
-- `GET /health` — health response (also protected on public binds)
+- `GET /api/status` — selected read-only telemetry, no login
+- `GET /health` — minimal health response
