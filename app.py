@@ -9,7 +9,9 @@ import json
 import mimetypes
 import os
 import shutil
+import sqlite3
 import subprocess
+import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -22,6 +24,11 @@ PUBLIC = ROOT / "public"
 # Defaults can be overridden with command-line flags or environment variables.
 HOST = os.environ.get("HOST", "0.0.0.0")
 PORT = int(os.environ.get("PORT", "3000"))
+
+# Keep a rolling 48-hour history, sampled once per minute.
+HISTORY_DB = ROOT / "data" / "usage_history.sqlite3"
+HISTORY_HOURS = 48
+HISTORY_INTERVAL_SECONDS = 60
 
 
 # Keep the previous CPU snapshot between API requests. This avoids sleeping
@@ -187,6 +194,70 @@ def status_payload():
         },
         "thermal": thermal,
     }
+
+# SQLite stores history locally so samples survive server restarts.
+def init_history():
+    HISTORY_DB.parent.mkdir(parents=True, exist_ok=True)
+    with sqlite3.connect(HISTORY_DB) as connection:
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS usage_samples (
+                sampled_at REAL PRIMARY KEY,
+                cpu_percent REAL,
+                memory_percent REAL
+            )
+        """)
+        connection.execute(
+            "DELETE FROM usage_samples WHERE sampled_at < ?",
+            (time.time() - HISTORY_HOURS * 3600,)
+        )
+
+
+def save_usage_sample():
+    """Capture one CPU/memory sample and retain only the latest 48 hours."""
+    cpu_percent = read_cpu()
+    memory = read_memory() or {}
+    memory_percent = memory.get("percent")
+    sampled_at = time.time()
+    with sqlite3.connect(HISTORY_DB) as connection:
+        connection.execute(
+            "INSERT OR REPLACE INTO usage_samples "
+            "(sampled_at, cpu_percent, memory_percent) VALUES (?, ?, ?)",
+            (sampled_at, cpu_percent, memory_percent)
+        )
+        connection.execute(
+            "DELETE FROM usage_samples WHERE sampled_at < ?",
+            (sampled_at - HISTORY_HOURS * 3600,)
+        )
+
+
+def history_sampler():
+    """Run independently of browser traffic so history continues collecting."""
+    while True:
+        try:
+            save_usage_sample()
+        except Exception as error:
+            print(f"History sampling error: {error}")
+        time.sleep(HISTORY_INTERVAL_SECONDS)
+
+
+def read_usage_history():
+    cutoff = time.time() - HISTORY_HOURS * 3600
+    with sqlite3.connect(HISTORY_DB) as connection:
+        rows = connection.execute(
+            "SELECT sampled_at, cpu_percent, memory_percent "
+            "FROM usage_samples WHERE sampled_at >= ? ORDER BY sampled_at",
+            (cutoff,)
+        ).fetchall()
+    return [
+        {
+            "timestamp": row[0],
+            "cpu": row[1],
+            "memory": row[2],
+        }
+        for row in rows
+    ]
+
+
 # Handle browser requests for the dashboard, API data, and health check.
 class Handler(BaseHTTPRequestHandler):
     server_version = "TermuxStatus/1.2"
@@ -211,6 +282,18 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_bytes(200, body, "application/json; charset=utf-8")
             except Exception:
                 body = json.dumps({"online": False, "error": "Telemetry unavailable"}).encode()
+                self.send_bytes(500, body, "application/json; charset=utf-8")
+            return
+        if path == "/api/history":
+            try:
+                body = json.dumps({
+                    "hours": HISTORY_HOURS,
+                    "intervalSeconds": HISTORY_INTERVAL_SECONDS,
+                    "samples": read_usage_history(),
+                }).encode()
+                self.send_bytes(200, body, "application/json; charset=utf-8")
+            except Exception:
+                body = json.dumps({"error": "Usage history unavailable"}).encode()
                 self.send_bytes(500, body, "application/json; charset=utf-8")
             return
         if path == "/health":
@@ -258,4 +341,7 @@ if __name__ == "__main__":
     print(f"Server Status dashboard: http://localhost:{args.port}")
     print(f"Listening on {args.host}:{args.port} — press Ctrl+C to stop.")
     print("Public read-only telemetry: authentication disabled; only selected metrics are exposed.")
+    init_history()
+    threading.Thread(target=history_sampler, daemon=True, name="usage-history").start()
+    print("CPU and memory history: rolling 48 hours, sampled every 60 seconds.")
     ThreadingHTTPServer((args.host, args.port), Handler).serve_forever()
