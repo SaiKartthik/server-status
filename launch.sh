@@ -1,0 +1,2 @@
+#!/usr/bin/env bash
+python app.py --host 0.0.0.0 --port 3000
