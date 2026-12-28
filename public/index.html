@@ -21,24 +21,23 @@
     <article class="panel battery-panel">
       <div class="panel-head"><span class="panel-label">BATTERY</span><span class="panel-icon">ϟ</span></div>
       <div class="battery-main"><div><strong class="big-number" id="batteryPercent">--</strong><span class="unit">%</span></div><div class="battery-visual"><div class="battery-track"><div id="batteryFill"></div></div><span class="battery-cap"></span></div></div>
-      <div class="panel-foot"><span id="batteryStatus">Status unavailable</span><span id="batteryHealth">Health —</span></div>
-      <div class="mini-stats"><div><span>Temperature</span><strong id="batteryTemp">—</strong></div><div><span>Voltage</span><strong id="batteryVoltage">—</strong></div><div><span>Technology</span><strong id="batteryTech">—</strong></div></div>
+      <div class="panel-foot"><span id="batteryStatus">Status unavailable</span></div>
+      <div class="mini-stats"><div><span>Temperature</span><strong id="batteryTemp">—</strong></div></div>
     </article>
     <article class="panel">
       <div class="panel-head"><span class="panel-label">CPU UTILIZATION</span><span class="panel-icon">⌘</span></div>
       <div class="metric-line"><strong class="big-number" id="cpuPercent">--</strong><span class="unit">%</span></div>
-      <div class="meter"><span id="cpuMeter"></span></div><div class="panel-foot"><span>Processor load</span><span id="cpuModel">CPU model —</span></div>
-      <div class="load-row"><span>LOAD AVERAGE</span><strong id="loadAverage">—</strong></div>
+      <div class="meter"><span id="cpuMeter"></span></div><div class="panel-foot"><span>Live processor usage</span><span> </span></div>
     </article>
     <article class="panel">
       <div class="panel-head"><span class="panel-label">MEMORY</span><span class="panel-icon">▤</span></div>
       <div class="metric-line"><strong class="big-number" id="memoryPercent">--</strong><span class="unit">%</span></div>
-      <div class="meter"><span id="memoryMeter"></span></div><div class="panel-foot"><span id="memoryUsed">— used</span><span id="memoryTotal">— total</span></div><div class="hint">System memory usage</div>
+      <div class="meter"><span id="memoryMeter"></span></div><div class="panel-foot"><span>System memory usage</span><span> </span></div>
     </article>
     <article class="panel">
       <div class="panel-head"><span class="panel-label">STORAGE</span><span class="panel-icon">▣</span></div>
       <div class="metric-line"><strong class="big-number" id="storagePercent">--</strong><span class="unit">%</span></div>
-      <div class="meter"><span id="storageMeter"></span></div><div class="panel-foot"><span id="storageUsed">— used</span><span id="storageTotal">— total</span></div><div class="hint">Termux home filesystem</div>
+      <div class="meter"><span id="storageMeter"></span></div><div class="panel-foot"><span>Termux storage usage</span><span> </span></div>
     </article>
     <article class="panel">
       <div class="panel-head"><span class="panel-label">DEVICE TEMPERATURE</span><span class="panel-icon">♨</span></div>
