@@ -9,7 +9,6 @@ import mimetypes
 import os
 import shutil
 import subprocess
-import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -28,7 +27,7 @@ def read_cpu():
             fields = Path("/proc/stat").read_text().splitlines()[0].split()[1:]
             values = [int(value) for value in fields]
             idle = values[3] + (values[4] if len(values) > 4 else 0)
-            return sum(values), idle
+            return sum(values[:8]), idle
 
         before = counters()
         time.sleep(0.35)
