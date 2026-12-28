@@ -2,6 +2,7 @@
 """Python-only Android/Termux system monitor and dashboard server."""
 from __future__ import annotations
 
+import argparse
 import datetime as dt
 import glob
 import json
@@ -215,8 +216,24 @@ class Handler(BaseHTTPRequestHandler):
         print("%s - %s" % (self.address_string(), fmt % args))
 
 
+def parse_args():
+    parser = argparse.ArgumentParser(
+        description="Run the Python-only Server Status dashboard."
+    )
+    parser.add_argument(
+        "--host", default=HOST,
+        help=f"Interface/address to bind to (default: {HOST})"
+    )
+    parser.add_argument(
+        "--port", type=int, default=PORT,
+        help=f"Port to listen on (default: {PORT})"
+    )
+    return parser.parse_args()
+
+
 if __name__ == "__main__":
-    print(f"Server Status dashboard: http://localhost:{PORT}")
-    print(f"Listening on {HOST}:{PORT} — press Ctrl+C to stop.")
+    args = parse_args()
+    print(f"Server Status dashboard: http://localhost:{args.port}")
+    print(f"Listening on {args.host}:{args.port} — press Ctrl+C to stop.")
     print("Public read-only telemetry: authentication disabled; only selected metrics are exposed.")
-    ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()
+    ThreadingHTTPServer((args.host, args.port), Handler).serve_forever()
