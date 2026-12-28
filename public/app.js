@@ -1,6 +1,6 @@
 const $ = id => document.getElementById(id);
-const setText = (id, value) => { $(id).textContent = value ?? "—"; };
-const setMeter = (id, value) => { $(id).style.width = value == null ? "0%" : `${Math.max(0, Math.min(100, Number(value)))}%`; };
+const setText = (id, value) => { const el = $(id); if (el) el.textContent = value ?? "—"; };
+const setMeter = (id, value) => { const el = $(id); if (el) el.style.width = value == null ? "0%" : `${Math.max(0, Math.min(100, Number(value)))}%`; };
 const formatSize = kb => {
   if (kb == null || !Number.isFinite(Number(kb))) return "—";
   let value = Number(kb) * 1024;
@@ -23,9 +23,10 @@ const escapeHTML = value => String(value).replace(/[&<>"']/g, c => ({
 function render(data) {
   const battery = data.battery || {};
   const level = Number(battery.percentage);
-  const validLevel = Number.isFinite(level);
+  const validLevel = battery.percentage !== undefined && battery.percentage !== null && Number.isFinite(level);
   setText("batteryPercent", validLevel ? Math.round(level) : "--");
-  $("batteryFill").style.width = validLevel ? `${Math.max(0, Math.min(100, level))}%` : "0%";
+  const batteryFill = $("batteryFill");
+  if (batteryFill) batteryFill.style.width = validLevel ? `${Math.max(0, Math.min(100, level))}%` : "0%";
   setText("batteryStatus", battery.status || "Status unavailable");
   setText("batteryHealth", battery.health ? `Health ${battery.health}` : "Health —");
   setText("batteryTemp", battery.temperature != null ? `${battery.temperature} °C` : "—");
@@ -33,8 +34,10 @@ function render(data) {
   setText("batteryTech", battery.technology || "—");
 
   const cpu = data.cpu || {};
-  setText("cpuPercent", cpu.usagePercent == null ? "--" : Math.round(cpu.usagePercent));
-  setMeter("cpuMeter", cpu.usagePercent);
+  const cpuValue = Number(cpu.usagePercent);
+  const validCpu = cpu.usagePercent !== null && cpu.usagePercent !== undefined && Number.isFinite(cpuValue);
+  setText("cpuPercent", validCpu ? Math.round(cpuValue) : "--");
+  setMeter("cpuMeter", validCpu ? cpuValue : 0);
   setText("loadAverage", Array.isArray(cpu.loadAverage) ? cpu.loadAverage.map(n => Number(n).toFixed(2)).join(" / ") : "—");
   setText("cpuModel", data.system?.cpuModel || "CPU model —");
   setText("cpuName", data.system?.cpuModel || "—");
@@ -51,11 +54,15 @@ function render(data) {
   setText("storageUsed", `${formatSize(storage.usedKb)} used`);
   setText("storageTotal", `${formatSize(storage.totalKb)} total`);
 
+  const temp = data.temperature?.celsius ?? battery.temperature ?? null;
+  setText("deviceTemp", temp == null ? "--" : Number(temp).toFixed(1));
+  setText("deviceTempSource", data.temperature?.source || "Sensor data when available");
   setText("uptime", formatUptime(data.system?.uptimeSeconds));
   setText("kernel", data.system?.kernel || "—");
 
   const zones = Array.isArray(data.thermal) ? data.thermal : [];
-  $("thermalList").innerHTML = zones.length
+  const thermalList = $("thermalList");
+  if (thermalList) thermalList.innerHTML = zones.length
     ? zones.map(zone => `<div class="thermal-item"><span>${escapeHTML(zone.zone || "Thermal zone")}</span><strong>${Number(zone.celsius).toFixed(1)}°C</strong></div>`).join("")
     : '<p class="empty-state">No thermal zones exposed by this device.</p>';
   setText("lastUpdated", new Date(data.timestamp || Date.now()).toLocaleTimeString());
@@ -66,14 +73,15 @@ async function poll() {
     const response = await fetch("/api/status", { cache: "no-store" });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const data = await response.json();
-    if (!data.online) throw new Error(data.error || "Agent offline");
+    if (!data.online) throw new Error(data.error || "Device data unavailable");
     render(data);
     setText("connectionText", "LIVE");
-    $("liveDot").parentElement.classList.remove("offline");
+    $("liveDot")?.parentElement.classList.remove("offline");
   } catch (error) {
     setText("connectionText", "OFFLINE");
-    $("liveDot").parentElement.classList.add("offline");
-    setText("lastUpdated", "Agent unreachable");
+    $("liveDot")?.parentElement.classList.add("offline");
+    setText("lastUpdated", error.message === "HTTP 401" ? "Authentication required" : "Data unavailable");
+    console.error("Status refresh failed:", error);
   }
 }
 
