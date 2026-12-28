@@ -50,6 +50,26 @@
       <div class="hint" id="deviceTempSource">Waiting for temperature sensor</div>
     </article>
   </section>
+  <section class="panel history-panel">
+    <div class="section-heading">
+      <div><p class="eyebrow">PERFORMANCE HISTORY</p><h2>CPU &amp; memory · last 48 hours</h2></div>
+      <span id="historyStatus" class="subtle-tag">Loading history…</span>
+    </div>
+    <div class="chart-legend">
+      <span><i class="legend-dot cpu-dot"></i>CPU utilization</span>
+      <span><i class="legend-dot memory-dot"></i>Memory utilization</span>
+    </div>
+    <div class="usage-chart-wrap">
+      <svg id="usageChart" class="usage-chart" viewBox="0 0 1000 270" role="img" aria-label="CPU and memory utilization over the past 48 hours">
+        <text x="500" y="135" text-anchor="middle" class="chart-empty">Collecting usage history…</text>
+      </svg>
+    </div>
+    <div class="history-averages">
+      <div><span>Average CPU</span><strong id="historyCpuAverage">—</strong></div>
+      <div><span>Average memory</span><strong id="historyMemoryAverage">—</strong></div>
+    </div>
+    <p class="history-note">Samples are saved locally every 60 seconds. History is retained for 48 hours while the Python server is running.</p>
+  </section>
   <section class="lower-grid">
     <article class="panel">
       <div class="section-heading"><div><p class="eyebrow">THERMAL MONITOR</p><h2>Temperature zones</h2></div><span class="panel-icon">⌁</span></div>
