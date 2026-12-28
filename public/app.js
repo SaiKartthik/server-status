@@ -26,8 +26,45 @@ function checkBatteryAlert(percentage) {
   lowBatteryAlertActive = true;
   setText("batteryAlertMessage", `Battery is low: ${Math.round(Number(percentage))}%. Please connect a charger.`);
   toast.classList.add("show");
+  // Also use the browser notification system when the user has enabled it.
+  if ("Notification" in window && Notification.permission === "granted") {
+    new Notification("Server Status · Low battery", {
+      body: `Battery is at ${Math.round(Number(percentage))}%. Please connect a charger.`,
+      tag: "server-status-low-battery"
+    });
+  }
   if (lowBatteryToastTimer) clearTimeout(lowBatteryToastTimer);
   lowBatteryToastTimer = setTimeout(() => toast.classList.remove("show"), 10000);
+}
+
+
+/* Ask for browser notification permission only after an explicit user click. */
+async function enableNotifications() {
+  const status = $("notificationStatus");
+  const button = $("enableNotifications");
+  if (!("Notification" in window)) {
+    setText("notificationStatus", "Browser notifications are not supported here.");
+    return;
+  }
+  if (!window.isSecureContext) {
+    setText("notificationStatus", "Notifications require HTTPS or localhost.");
+    return;
+  }
+  try {
+    const permission = await Notification.requestPermission();
+    if (permission === "granted") {
+      setText("notificationStatus", "Notifications enabled on this browser.");
+      if (button) button.textContent = "Notifications enabled";
+      new Notification("Server Status", { body: "Low-battery alerts are enabled." });
+    } else if (permission === "denied") {
+      setText("notificationStatus", "Notifications blocked. Allow them in browser site settings.");
+    } else {
+      setText("notificationStatus", "Permission not granted yet.");
+    }
+  } catch (error) {
+    setText("notificationStatus", "Could not enable browser notifications.");
+    console.error("Notification permission error:", error);
+  }
 }
 
 function render(data) {
@@ -167,15 +204,26 @@ function drawUsageChart(samples) {
     ${grid}
     <path d="${cpuPath}" class="chart-line chart-cpu"/>
     <path d="${memoryPath}" class="chart-line chart-memory"/>
+    ${valid.filter(p => p.cpu !== null && p.cpu !== undefined && Number.isFinite(Number(p.cpu))).map(p => `<circle cx="${x(p)}" cy="${y(p.cpu)}" r="4" class="chart-point chart-point-cpu"><title>CPU: ${Number(p.cpu).toFixed(1)}%</title></circle>`).join("")}
+    ${valid.filter(p => p.memory !== null && p.memory !== undefined && Number.isFinite(Number(p.memory))).map(p => `<circle cx="${x(p)}" cy="${y(p.memory)}" r="4" class="chart-point chart-point-memory"><title>Memory: ${Number(p.memory).toFixed(1)}%</title></circle>`).join("")}
     <text x="${left}" y="${height-8}" class="chart-axis">${startLabel}</text>
     <text x="${width-right}" y="${height-8}" text-anchor="end" class="chart-axis">${endLabel}</text>
   `;
 
-  const cpuValues = valid.map(p => Number(p.cpu)).filter(Number.isFinite);
-  const memoryValues = valid.map(p => Number(p.memory)).filter(Number.isFinite);
+  const cpuValues = valid.filter(p => p.cpu !== null && p.cpu !== undefined).map(p => Number(p.cpu)).filter(Number.isFinite);
+  const memoryValues = valid.filter(p => p.memory !== null && p.memory !== undefined).map(p => Number(p.memory)).filter(Number.isFinite);
   const average = values => values.length ? `${(values.reduce((a,b)=>a+b,0)/values.length).toFixed(1)}%` : "—";
   setText("historyCpuAverage", average(cpuValues));
   setText("historyMemoryAverage", average(memoryValues));
+}
+
+$("enableNotifications")?.addEventListener("click", enableNotifications);
+if ("Notification" in window) {
+  setText("notificationStatus", Notification.permission === "granted"
+    ? "Browser notifications are enabled."
+    : Notification.permission === "denied"
+      ? "Notifications are blocked in browser settings."
+      : "Enable browser notifications for low-battery alerts.");
 }
 
 function updateClock() { setText("clock", new Date().toLocaleTimeString()); }
