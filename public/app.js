@@ -56,6 +56,8 @@ function render(data) {
 }
 
 async function poll() {
+  if (poll.inFlight) return;
+  poll.inFlight = true;
   try {
     const response = await fetch("/api/status", { cache: "no-store" });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -69,6 +71,8 @@ async function poll() {
     $("liveDot")?.parentElement.classList.add("offline");
     setText("lastUpdated", "Data unavailable");
     console.error("Status refresh failed:", error);
+  } finally {
+    poll.inFlight = false;
   }
 }
 
@@ -76,4 +80,4 @@ function updateClock() { setText("clock", new Date().toLocaleTimeString()); }
 updateClock();
 setInterval(updateClock, 1000);
 poll();
-setInterval(poll, 2000);
+setInterval(poll, 1000);
