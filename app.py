@@ -21,23 +21,67 @@ PORT = int(os.environ.get("PORT", "3000"))
 
 
 def read_cpu():
-    """Measure aggregate CPU busy time over a short sampling window."""
-    try:
-        def counters():
-            fields = Path("/proc/stat").read_text().splitlines()[0].split()[1:]
-            values = [int(value) for value in fields]
-            idle = values[3] + (values[4] if len(values) > 4 else 0)
-            return sum(values[:8]), idle
+    """Estimate aggregate CPU utilization from per-core cpuidle time counters.
 
-        before = counters()
-        time.sleep(0.35)
-        after = counters()
-        total = after[0] - before[0]
-        idle = after[1] - before[1]
-        if total <= 0:
+    Linux cpuidle state time values are reported in microseconds. This
+    interface is used as a fallback on Android builds where /proc/stat
+    is restricted. The result is unavailable if any online core lacks
+    readable idle counters.
+    """
+    cpu_root = Path("/sys/devices/system/cpu")
+    online_file = cpu_root / "online"
+
+    def online_cpu_ids():
+        spec = online_file.read_text().strip()
+        ids = set()
+        for part in spec.split(","):
+            if "-" in part:
+                first, last = part.split("-", 1)
+                ids.update(range(int(first), int(last) + 1))
+            elif part:
+                ids.add(int(part))
+        return sorted(ids)
+
+    def idle_snapshot(cpu_ids):
+        snapshot = {}
+        for cpu_id in cpu_ids:
+            state_files = sorted((cpu_root / f"cpu{cpu_id}" / "cpuidle").glob("state*/time"))
+            if not state_files:
+                return None
+            total_us = 0
+            for filename in state_files:
+                try:
+                    total_us += int(filename.read_text().strip())
+                except (OSError, ValueError):
+                    return None
+            snapshot[cpu_id] = total_us
+        return snapshot
+
+    try:
+        cpu_ids = online_cpu_ids()
+        if not cpu_ids:
             return None
-        return round(max(0.0, min(100.0, 100.0 * (total - idle) / total)), 1)
-    except (OSError, ValueError, IndexError):
+        before = idle_snapshot(cpu_ids)
+        if before is None:
+            return None
+
+        started = time.monotonic()
+        time.sleep(1.0)
+        elapsed = time.monotonic() - started
+
+        # Re-read online CPUs in case the device changed its online core set.
+        after_ids = online_cpu_ids()
+        if after_ids != cpu_ids:
+            return None
+        after = idle_snapshot(cpu_ids)
+        if after is None or elapsed <= 0:
+            return None
+
+        idle_delta_us = sum(max(0, after[cpu_id] - before[cpu_id]) for cpu_id in cpu_ids)
+        total_capacity_us = elapsed * 1_000_000 * len(cpu_ids)
+        idle_percent = max(0.0, min(100.0, idle_delta_us * 100.0 / total_capacity_us))
+        return round(100.0 - idle_percent, 1)
+    except (OSError, ValueError):
         return None
 
 
