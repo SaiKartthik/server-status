@@ -62,9 +62,23 @@ function render(data) {
 
   const zones = Array.isArray(data.thermal) ? data.thermal : [];
   const thermalList = $("thermalList");
-  if (thermalList) thermalList.innerHTML = zones.length
-    ? zones.map(zone => `<div class="thermal-item"><span>${escapeHTML(zone.zone || "Thermal zone")}</span><strong>${Number(zone.celsius).toFixed(1)}°C</strong></div>`).join("")
-    : '<p class="empty-state">No thermal zones exposed by this device.</p>';
+  if (thermalList) {
+    const batteryTemp = Number(battery.temperature);
+    const hasBatteryTemp = battery.temperature !== undefined && battery.temperature !== null && Number.isFinite(batteryTemp);
+    const cards = zones.map(zone =>
+      `<div class="thermal-item"><span>${escapeHTML(zone.zone || "Thermal zone")}</span><strong>${Number(zone.celsius).toFixed(1)}°C</strong></div>`
+    );
+    // Android vendors often hide thermal-zone sysfs entries. Use the Termux battery sensor as a live fallback.
+    if (!cards.length && hasBatteryTemp) {
+      cards.push(`<div class="thermal-item"><span>Battery temperature sensor</span><strong>${batteryTemp.toFixed(1)}°C</strong></div>`);
+      cards.push('<p class="empty-state">Additional CPU / chipset thermal sensors are restricted by this Android device.</p>');
+    } else if (!cards.length) {
+      cards.push('<p class="empty-state">No readable thermal sensors. Battery temperature requires Termux:API permission and device support.</p>');
+    } else if (hasBatteryTemp) {
+      cards.unshift(`<div class="thermal-item"><span>Battery temperature sensor</span><strong>${batteryTemp.toFixed(1)}°C</strong></div>`);
+    }
+    thermalList.innerHTML = cards.join("");
+  }
   setText("lastUpdated", new Date(data.timestamp || Date.now()).toLocaleTimeString());
 }
 
