@@ -1,14 +1,17 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 """Python-only Android/Termux system monitor and dashboard server."""
 from __future__ import annotations
 
+import base64
 import datetime as dt
 import glob
+import hmac
 import json
 import mimetypes
 import os
 import shutil
 import subprocess
+import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -16,37 +19,53 @@ from urllib.parse import unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parent
 PUBLIC = ROOT / "public"
-HOST = os.environ.get("HOST", "0.0.0.0")
+HOST = os.environ.get("HOST", "127.0.0.1")
 PORT = int(os.environ.get("PORT", "3000"))
+STATUS_USER = os.environ.get("STATUS_USER", "")
+STATUS_PASSWORD = os.environ.get("STATUS_PASSWORD", "")
+_cpu_lock = threading.Lock()
 _previous_cpu = None
 
 
+def _cpu_counters():
+    """Return aggregate CPU counters from /proc/stat."""
+    fields = Path("/proc/stat").read_text().splitlines()[0].split()[1:]
+    values = [int(value) for value in fields]
+    idle = values[3] + (values[4] if len(values) > 4 else 0)
+    return sum(values), idle
+
+
 def read_cpu():
+    """Calculate CPU busy percentage from two samples, including first request."""
     global _previous_cpu
-    try:
-        fields = Path("/proc/stat").read_text().splitlines()[0].split()[1:]
-        values = [int(x) for x in fields]
-        total = sum(values)
-        idle = values[3] + (values[4] if len(values) > 4 else 0)
-        usage = None
-        if _previous_cpu:
-            delta_total = total - _previous_cpu[0]
-            delta_idle = idle - _previous_cpu[1]
-            if delta_total > 0:
-                usage = round(100 * (delta_total - delta_idle) / delta_total, 1)
-        _previous_cpu = (total, idle)
-        return usage
-    except (OSError, ValueError, IndexError):
-        return None
+    with _cpu_lock:
+        try:
+            current = _cpu_counters()
+            if _previous_cpu is None:
+                _previous_cpu = current
+                time.sleep(0.35)
+                current = _cpu_counters()
+            previous = _previous_cpu
+            _previous_cpu = current
+            delta_total = current[0] - previous[0]
+            delta_idle = current[1] - previous[1]
+            if delta_total <= 0:
+                return None
+            busy = 100.0 * (delta_total - delta_idle) / delta_total
+            return round(max(0.0, min(100.0, busy)), 1)
+        except (OSError, ValueError, IndexError):
+            return None
 
 
 def read_battery():
     try:
         result = subprocess.run(
-            ["termux-battery-status"], capture_output=True, text=True, timeout=3
+            ["termux-battery-status"], capture_output=True, text=True, timeout=4
         )
         if result.returncode == 0:
-            return json.loads(result.stdout)
+            data = json.loads(result.stdout)
+            # Termux:API reports battery temperature in Celsius on supported versions.
+            return data if isinstance(data, dict) else {}
     except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError):
         pass
     return {}
@@ -89,7 +108,9 @@ def read_thermal():
                 name = (folder / "type").read_text().strip() or folder.name
             except OSError:
                 name = folder.name
-            zones.append({"zone": name, "celsius": round(value, 1)})
+            # Ignore implausible kernel sensor values.
+            if -20 <= value <= 150:
+                zones.append({"zone": name, "celsius": round(value, 1)})
         except (OSError, ValueError):
             continue
     return zones
@@ -107,7 +128,7 @@ def read_system():
     try:
         cpuinfo = Path("/proc/cpuinfo").read_text().splitlines()
         model = next((line.split(":", 1)[1].strip() for line in cpuinfo
-                      if line.lower().startswith(("model name", "hardware", "processor")) and ":" in line), None)
+                      if line.lower().startswith(("model name", "hardware")) and ":" in line), None)
     except OSError:
         model = None
     try:
@@ -119,30 +140,59 @@ def read_system():
 
 def status_payload():
     system, load = read_system()
+    battery = read_battery()
+    thermal = read_thermal()
+    battery_temp = battery.get("temperature") if isinstance(battery, dict) else None
+    temperatures = [zone["celsius"] for zone in thermal]
+    if isinstance(battery_temp, (int, float)):
+        temperatures.append(float(battery_temp))
+    device_temp = round(max(temperatures), 1) if temperatures else None
     return {
         "online": True,
         "timestamp": dt.datetime.now(dt.timezone.utc).isoformat(),
-        "battery": read_battery(),
+        "battery": battery,
         "cpu": {"usagePercent": read_cpu(), "loadAverage": load},
         "memory": read_memory(),
         "storage": read_storage(),
         "system": system,
-        "thermal": read_thermal(),
+        "temperature": {"celsius": device_temp, "source": "battery/thermal sensors" if temperatures else None},
+        "thermal": thermal,
     }
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "TermuxStatus/1.0"
+    server_version = "TermuxStatus/1.1"
 
-    def send_bytes(self, status, body, content_type):
+    def authorized(self):
+        if not STATUS_USER or not STATUS_PASSWORD:
+            return HOST in ("127.0.0.1", "localhost", "::1")
+        header = self.headers.get("Authorization", "")
+        if not header.startswith("Basic "):
+            return False
+        try:
+            decoded = base64.b64decode(header[6:], validate=True).decode("utf-8")
+            username, password = decoded.split(":", 1)
+        except (ValueError, UnicodeDecodeError):
+            return False
+        return hmac.compare_digest(username, STATUS_USER) and hmac.compare_digest(password, STATUS_PASSWORD)
+
+    def send_bytes(self, status, body, content_type, extra_headers=None):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        if extra_headers:
+            for key, value in extra_headers.items():
+                self.send_header(key, value)
         self.end_headers()
         self.wfile.write(body)
 
     def do_GET(self):
+        if not self.authorized():
+            self.send_bytes(401, b"Authentication required", "text/plain; charset=utf-8",
+                            {"WWW-Authenticate": 'Basic realm="Server Status"'})
+            return
+
         path = unquote(urlsplit(self.path).path)
         if path == "/api/status":
             try:
@@ -174,6 +224,13 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    if HOST not in ("127.0.0.1", "localhost", "::1") and (not STATUS_USER or not STATUS_PASSWORD):
+        raise SystemExit(
+            "Refusing public bind without authentication. Set STATUS_USER and STATUS_PASSWORD, "
+            "or use HOST=127.0.0.1 for local-only access."
+        )
     print(f"Server Status dashboard: http://localhost:{PORT}")
     print(f"Listening on {HOST}:{PORT} — press Ctrl+C to stop.")
+    if STATUS_USER and STATUS_PASSWORD:
+        print("HTTP Basic Authentication is enabled.")
     ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()
