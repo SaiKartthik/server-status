@@ -1,69 +1,55 @@
-# Server Status
+# Server Status — Python Edition
 
-A live dashboard for monitoring an Android device running Termux.
+A live Android device dashboard served entirely by Python in Termux. No Node.js, npm, or separate agent process is required.
 
-## Architecture
+## Features
 
-- A lightweight dashboard served by Node.js.
-- A Termux shell agent reads device metrics and exposes a local JSON endpoint.
-- The dashboard polls the endpoint every two seconds.
-
-## Metrics
-
-- Battery level, charging status, temperature, voltage and health (Termux:API)
+- Battery level, charging status, health, temperature, voltage and technology (Termux:API)
 - CPU utilization and load averages
-- Memory usage
-- Termux home storage usage
+- RAM and Termux home storage usage
 - Device uptime, kernel and CPU model
-- Thermal zone readings when Android exposes them
+- Thermal-zone readings when Android exposes them
+- Responsive browser dashboard with automatic refresh every 2 seconds
 
-## Setup
+## Install on Android
 
-### 1. Install and run the dashboard
-
-Requires Node.js 18 or newer.
-
-```bash
-npm start
-```
-
-Open http://localhost:3000.
-
-To point the dashboard at another agent endpoint:
+1. Install **Termux** and the **Termux:API** companion app from the same trusted source.
+2. Open Termux and run:
 
 ```bash
-AGENT_URL=http://127.0.0.1:8787 npm start
+pkg update && pkg upgrade
+pkg install python termux-api git
+git clone https://github.com/SaiKartthik/server-status.git
+cd server-status
+python app.py
 ```
 
-### 2. Install the Termux agent
+3. On the same phone, open **http://127.0.0.1:3000** in your browser.
 
-In Termux, install the Termux:API companion app from the same source as Termux, then run:
+The server reads Android/Linux metrics directly and calls `termux-battery-status` for battery details. No background agent or Node runtime is needed.
+
+## Configuration
+
+Change the listening port:
 
 ```bash
-pkg update
-pkg install python termux-api
-chmod +x termux/agent.sh
-./termux/agent.sh
+PORT=8080 python app.py
 ```
 
-The agent binds to 127.0.0.1 by default.
-
-For access from another device on a trusted Wi-Fi network:
+By default it listens on all network interfaces (`0.0.0.0`) so another device on the same Wi-Fi can open `http://PHONE_LAN_IP:3000`. To restrict it to the phone only:
 
 ```bash
-BIND=0.0.0.0 PORT=8787 ./termux/agent.sh
+HOST=127.0.0.1 python app.py
 ```
 
-Then configure the dashboard with the phone's LAN address:
+## API
 
-```bash
-AGENT_URL=http://PHONE_LAN_IP:8787 npm start
-```
+- `GET /api/status` — JSON telemetry
+- `GET /health` — server health check
 
-## Security
+## Notes and security
 
-The agent has no authentication or TLS. Binding to 0.0.0.0 makes device telemetry accessible to other devices on the LAN. Use only on a trusted network. Do not port-forward this endpoint or expose it directly to the public internet.
-
-## Platform notes
-
-Android devices expose different kernel interfaces. Some readings may be unavailable. CPU utilization is calculated from /proc/stat deltas, so the first sample can be blank. Battery data requires both the Termux:API Android app and the Termux package.
+- Battery details require the Termux:API Android app and the `termux-api` package.
+- Android may restrict access to some thermal zones or system information; unavailable readings are omitted or shown as unavailable.
+- CPU utilization is calculated from consecutive `/proc/stat` samples, so the first reading may be blank.
+- The server has no authentication or TLS. Do not expose it to the public internet or port-forward it. Use loopback mode if LAN access is not needed.
