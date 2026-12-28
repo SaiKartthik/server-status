@@ -126,6 +126,52 @@ def status_payload():
         },
         "thermal": thermal,
     }
+class Handler(BaseHTTPRequestHandler):
+    server_version = "TermuxStatus/1.2"
+
+    def send_bytes(self, status, body, content_type, extra_headers=None):
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        if extra_headers:
+            for key, value in extra_headers.items():
+                self.send_header(key, value)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        path = unquote(urlsplit(self.path).path)
+        if path == "/api/status":
+            try:
+                body = json.dumps(status_payload()).encode()
+                self.send_bytes(200, body, "application/json; charset=utf-8")
+            except Exception:
+                body = json.dumps({"online": False, "error": "Telemetry unavailable"}).encode()
+                self.send_bytes(500, body, "application/json; charset=utf-8")
+            return
+        if path == "/health":
+            self.send_bytes(200, b'{"ok":true}', "application/json")
+            return
+
+        relative = "index.html" if path == "/" else path.lstrip("/")
+        target = (PUBLIC / relative).resolve()
+        public_root = PUBLIC.resolve()
+        if target != public_root and public_root not in target.parents:
+            self.send_bytes(403, b"Forbidden", "text/plain; charset=utf-8")
+            return
+        if not target.is_file():
+            self.send_bytes(404, b"Not found", "text/plain; charset=utf-8")
+            return
+        content_type = mimetypes.guess_type(str(target))[0] or "application/octet-stream"
+        if content_type.startswith(("text/", "application/javascript")):
+            content_type += "; charset=utf-8"
+        self.send_bytes(200, target.read_bytes(), content_type)
+
+    def log_message(self, fmt, *args):
+        print("%s - %s" % (self.address_string(), fmt % args))
+
+
 if __name__ == "__main__":
     print(f"Server Status dashboard: http://localhost:{PORT}")
     print(f"Listening on {HOST}:{PORT} — press Ctrl+C to stop.")
