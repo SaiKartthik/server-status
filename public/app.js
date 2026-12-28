@@ -5,8 +5,34 @@ const escapeHTML = value => String(value).replace(/[&<>"']/g, c => ({
   "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;"
 }[c]));
 
+// Show one in-dashboard alert when battery drops below 40%.
+let lowBatteryAlertActive = false;
+let lowBatteryToastTimer = null;
+
+function checkBatteryAlert(percentage) {
+  const toast = $("batteryAlert");
+  if (!toast || percentage == null || !Number.isFinite(Number(percentage))) return;
+
+  const isLow = Number(percentage) < 40;
+  if (!isLow) {
+    lowBatteryAlertActive = false;
+    toast.classList.remove("show");
+    if (lowBatteryToastTimer) clearTimeout(lowBatteryToastTimer);
+    return;
+  }
+
+  // Do not repeat the alert on every one-second poll.
+  if (lowBatteryAlertActive) return;
+  lowBatteryAlertActive = true;
+  setText("batteryAlertMessage", `Battery is low: ${Math.round(Number(percentage))}%. Please connect a charger.`);
+  toast.classList.add("show");
+  if (lowBatteryToastTimer) clearTimeout(lowBatteryToastTimer);
+  lowBatteryToastTimer = setTimeout(() => toast.classList.remove("show"), 10000);
+}
+
 function render(data) {
   const battery = data.battery || {};
+  checkBatteryAlert(battery.percentage);
   const level = Number(battery.percentage);
   const validLevel = battery.percentage !== undefined && battery.percentage !== null && Number.isFinite(level);
   setText("batteryPercent", validLevel ? Math.round(level) : "--");
