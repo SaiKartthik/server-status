@@ -24,18 +24,21 @@ HOST = os.environ.get("HOST", "0.0.0.0")
 PORT = int(os.environ.get("PORT", "3000"))
 
 
-def read_cpu():
-    """Estimate aggregate CPU utilization from per-core cpuidle time counters.
+# Keep the previous CPU snapshot between API requests. This avoids sleeping
+# inside the request handler, so the dashboard can poll once per second.
+_previous_cpu_snapshot = None
 
-    Linux cpuidle state time values are reported in microseconds. This
-    interface is used as a fallback on Android builds where /proc/stat
-    is restricted. The result is unavailable if any online core lacks
-    readable idle counters.
+
+def read_cpu():
+    """Estimate CPU utilization from per-core cpuidle counters.
+
+    Each call takes a quick snapshot and compares it with the previous call.
+    The first reading is unavailable because there is no earlier snapshot.
     """
+    global _previous_cpu_snapshot
     cpu_root = Path("/sys/devices/system/cpu")
     online_file = cpu_root / "online"
 
-    # The online file may contain ranges such as "0-3,6,7".
     def online_cpu_ids():
         spec = online_file.read_text().strip()
         ids = set()
@@ -47,11 +50,12 @@ def read_cpu():
                 ids.add(int(part))
         return sorted(ids)
 
-    # Capture the cumulative idle time for every online CPU core.
     def idle_snapshot(cpu_ids):
         snapshot = {}
         for cpu_id in cpu_ids:
-            state_files = sorted((cpu_root / f"cpu{cpu_id}" / "cpuidle").glob("state*/time"))
+            state_files = sorted(
+                (cpu_root / f"cpu{cpu_id}" / "cpuidle").glob("state*/time")
+            )
             if not state_files:
                 return None
             total_us = 0
@@ -65,34 +69,36 @@ def read_cpu():
 
     try:
         cpu_ids = online_cpu_ids()
-        if not cpu_ids:
-            return None
-        before = idle_snapshot(cpu_ids)
-        if before is None:
-            return None
-
-        # Compare two snapshots one second apart to estimate utilization.
-        started = time.monotonic()
-        time.sleep(1.0)
-        elapsed = time.monotonic() - started
-
-        # Re-read online CPUs in case the device changed its online core set.
-        after_ids = online_cpu_ids()
-        if after_ids != cpu_ids:
-            return None
-        after = idle_snapshot(cpu_ids)
-        if after is None or elapsed <= 0:
+        current = idle_snapshot(cpu_ids)
+        if not cpu_ids or current is None:
+            _previous_cpu_snapshot = None
             return None
 
-        idle_delta_us = sum(max(0, after[cpu_id] - before[cpu_id]) for cpu_id in cpu_ids)
+        now = time.monotonic()
+        previous = _previous_cpu_snapshot
+        _previous_cpu_snapshot = (now, cpu_ids, current)
+
+        # The first sample, or a changed CPU set, cannot produce a valid delta.
+        if previous is None:
+            return None
+        previous_time, previous_ids, previous_values = previous
+        elapsed = now - previous_time
+        if previous_ids != cpu_ids or elapsed <= 0:
+            return None
+
+        idle_delta_us = sum(
+            max(0, current[cpu_id] - previous_values[cpu_id])
+            for cpu_id in cpu_ids
+        )
         total_capacity_us = elapsed * 1_000_000 * len(cpu_ids)
-        idle_percent = max(0.0, min(100.0, idle_delta_us * 100.0 / total_capacity_us))
+        idle_percent = max(
+            0.0, min(100.0, idle_delta_us * 100.0 / total_capacity_us)
+        )
         return round(100.0 - idle_percent, 1)
     except (OSError, ValueError):
+        _previous_cpu_snapshot = None
         return None
 
-
-# Read battery details through the Termux:API command-line utility.
 def read_battery():
     try:
         result = subprocess.run(
