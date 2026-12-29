@@ -98,7 +98,9 @@ function render(data) {
     ? "--" : Number(value).toFixed(2);
   setText("downloadSpeed", formatSpeed(network.downloadMbps));
   setText("uploadSpeed", formatSpeed(network.uploadMbps));
-  setText("networkInterface", network.interface ? `Interface: ${network.interface}` : "Waiting for network counters");
+  setText("networkInterface", network.interface
+    ? `Live · ${network.interface}`
+    : (network.message || "Waiting for network counters"));
 
   const temp = data.temperature?.celsius ?? battery.temperature ?? null;
   setText("deviceTemp", temp == null ? "--" : Number(temp).toFixed(1));
