@@ -40,18 +40,17 @@ _previous_network_snapshot = None
 
 
 def read_network():
-    """Return current download/upload throughput in megabits per second."""
+    """Calculate live throughput using sysfs counters, with /proc fallback."""
     global _previous_network_snapshot
-    network_root = Path("/sys/class/net")
+    now = time.monotonic()
+    current = {}
+    source = None
+    ignored_prefixes = ("tun", "dummy", "ifb", "br-", "veth", "lo")
+
+    # Preferred source: Android/Linux per-interface sysfs byte counters.
     try:
-        now = time.monotonic()
-        current = {}
-        for interface in network_root.iterdir():
-            # Ignore loopback and virtual tunnel/bridge interfaces to avoid
-            # counting the same packets more than once on Android.
-            if interface.name == "lo" or interface.name.startswith(
-                ("tun", "dummy", "ifb", "br-", "veth")
-            ):
+        for interface in Path("/sys/class/net").iterdir():
+            if interface.name.startswith(ignored_prefixes):
                 continue
             stats = interface / "statistics"
             try:
@@ -60,39 +59,75 @@ def read_network():
                 current[interface.name] = (rx, tx)
             except (OSError, ValueError):
                 continue
-
-        previous = _previous_network_snapshot
-        _previous_network_snapshot = (now, current)
-        if previous is None:
-            return {"downloadMbps": None, "uploadMbps": None, "interface": None}
-
-        previous_time, previous_values = previous
-        elapsed = now - previous_time
-        if elapsed <= 0:
-            return {"downloadMbps": None, "uploadMbps": None, "interface": None}
-
-        # Use the interface with the greatest combined byte delta. This avoids
-        # double-counting when Android exposes several virtual network devices.
-        candidates = []
-        for name, (rx, tx) in current.items():
-            old_rx, old_tx = previous_values.get(name, (rx, tx))
-            rx_delta = max(0, rx - old_rx)
-            tx_delta = max(0, tx - old_tx)
-            candidates.append((rx_delta + tx_delta, name, rx_delta, tx_delta))
-
-        if not candidates:
-            return {"downloadMbps": 0.0, "uploadMbps": 0.0, "interface": None}
-
-        _, name, rx_delta, tx_delta = max(candidates)
-        return {
-            "downloadMbps": round(rx_delta * 8 / elapsed / 1_000_000, 3),
-            "uploadMbps": round(tx_delta * 8 / elapsed / 1_000_000, 3),
-            "interface": name,
-        }
+        if current:
+            source = "sysfs"
     except OSError:
-        _previous_network_snapshot = None
-        return {"downloadMbps": None, "uploadMbps": None, "interface": None}
+        pass
 
+    # Some Android builds restrict sysfs statistics. /proc/net/dev is a
+    # second standard Linux source and often remains readable in Termux.
+    if not current:
+        try:
+            for line in Path("/proc/net/dev").read_text().splitlines()[2:]:
+                if ":" not in line:
+                    continue
+                name, counters = line.split(":", 1)
+                name = name.strip()
+                if name.startswith(ignored_prefixes):
+                    continue
+                values = counters.split()
+                if len(values) < 9:
+                    continue
+                current[name] = (int(values[0]), int(values[8]))
+            if current:
+                source = "proc"
+        except (OSError, ValueError, IndexError):
+            pass
+
+    previous = _previous_network_snapshot
+    _previous_network_snapshot = (now, current)
+
+    if not current:
+        return {
+            "downloadMbps": None, "uploadMbps": None, "interface": None,
+            "source": None, "available": False,
+            "message": "Android did not expose readable network counters",
+        }
+
+    if previous is None:
+        return {
+            "downloadMbps": None, "uploadMbps": None, "interface": None,
+            "source": source, "available": True,
+            "message": "Taking first network sample",
+        }
+
+    previous_time, previous_values = previous
+    elapsed = now - previous_time
+    if elapsed <= 0:
+        return {
+            "downloadMbps": None, "uploadMbps": None, "interface": None,
+            "source": source, "available": True,
+            "message": "Waiting for next network sample",
+        }
+
+    # Pick the interface with the largest combined traffic delta to avoid
+    # double-counting mirrored Android virtual interfaces.
+    candidates = []
+    for name, (rx, tx) in current.items():
+        old_rx, old_tx = previous_values.get(name, (rx, tx))
+        rx_delta = max(0, rx - old_rx)
+        tx_delta = max(0, tx - old_tx)
+        candidates.append((rx_delta + tx_delta, name, rx_delta, tx_delta))
+
+    _, name, rx_delta, tx_delta = max(candidates)
+    return {
+        "downloadMbps": round(rx_delta * 8 / elapsed / 1_000_000, 3),
+        "uploadMbps": round(tx_delta * 8 / elapsed / 1_000_000, 3),
+        "interface": name,
+        "source": source,
+        "available": True,
+        "message": "Live network counters",
+    }
 
 
 
