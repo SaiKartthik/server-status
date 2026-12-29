@@ -204,14 +204,10 @@ function drawUsageChart(samples) {
     ${grid}
     <path d="${cpuPath}" class="chart-line chart-cpu"/>
     <path d="${memoryPath}" class="chart-line chart-memory"/>
-    ${valid.filter(p => p.cpu !== null && p.cpu !== undefined && Number.isFinite(Number(p.cpu))).map(p => `<circle cx="${x(p)}" cy="${y(p.cpu)}" r="4" class="chart-point chart-point-cpu"><title>CPU: ${Number(p.cpu).toFixed(1)}%</title></circle>`).join("")}
-    ${valid.filter(p => p.memory !== null && p.memory !== undefined && Number.isFinite(Number(p.memory))).map(p => `<circle cx="${x(p)}" cy="${y(p.memory)}" r="4" class="chart-point chart-point-memory"><title>Memory: ${Number(p.memory).toFixed(1)}%</title></circle>`).join("")}
     <text x="${left}" y="${height-8}" class="chart-axis">${startLabel}</text>
     <text x="${width-right}" y="${height-8}" text-anchor="end" class="chart-axis">${endLabel}</text>
   `;
 
-  const cpuValues = valid.filter(p => p.cpu !== null && p.cpu !== undefined).map(p => Number(p.cpu)).filter(Number.isFinite);
-  const memoryValues = valid.filter(p => p.memory !== null && p.memory !== undefined).map(p => Number(p.memory)).filter(Number.isFinite);
   const average = values => values.length ? `${(values.reduce((a,b)=>a+b,0)/values.length).toFixed(1)}%` : "—";
   setText("historyCpuAverage", average(cpuValues));
   setText("historyMemoryAverage", average(memoryValues));
