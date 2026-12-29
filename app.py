@@ -35,6 +35,66 @@ HISTORY_INTERVAL_SECONDS = 60
 # inside the request handler, so the dashboard can poll once per second.
 _previous_cpu_snapshot = None
 
+# Keep per-interface byte counters between API requests to calculate live speed.
+_previous_network_snapshot = None
+
+
+def read_network():
+    """Return current download/upload throughput in megabits per second."""
+    global _previous_network_snapshot
+    network_root = Path("/sys/class/net")
+    try:
+        now = time.monotonic()
+        current = {}
+        for interface in network_root.iterdir():
+            # Ignore loopback and virtual tunnel/bridge interfaces to avoid
+            # counting the same packets more than once on Android.
+            if interface.name == "lo" or interface.name.startswith(
+                ("tun", "dummy", "ifb", "br-", "veth")
+            ):
+                continue
+            stats = interface / "statistics"
+            try:
+                rx = int((stats / "rx_bytes").read_text().strip())
+                tx = int((stats / "tx_bytes").read_text().strip())
+                current[interface.name] = (rx, tx)
+            except (OSError, ValueError):
+                continue
+
+        previous = _previous_network_snapshot
+        _previous_network_snapshot = (now, current)
+        if previous is None:
+            return {"downloadMbps": None, "uploadMbps": None, "interface": None}
+
+        previous_time, previous_values = previous
+        elapsed = now - previous_time
+        if elapsed <= 0:
+            return {"downloadMbps": None, "uploadMbps": None, "interface": None}
+
+        # Use the interface with the greatest combined byte delta. This avoids
+        # double-counting when Android exposes several virtual network devices.
+        candidates = []
+        for name, (rx, tx) in current.items():
+            old_rx, old_tx = previous_values.get(name, (rx, tx))
+            rx_delta = max(0, rx - old_rx)
+            tx_delta = max(0, tx - old_tx)
+            candidates.append((rx_delta + tx_delta, name, rx_delta, tx_delta))
+
+        if not candidates:
+            return {"downloadMbps": 0.0, "uploadMbps": 0.0, "interface": None}
+
+        _, name, rx_delta, tx_delta = max(candidates)
+        return {
+            "downloadMbps": round(rx_delta * 8 / elapsed / 1_000_000, 3),
+            "uploadMbps": round(tx_delta * 8 / elapsed / 1_000_000, 3),
+            "interface": name,
+        }
+    except OSError:
+        _previous_network_snapshot = None
+        return {"downloadMbps": None, "uploadMbps": None, "interface": None}
+
+
+
 
 def read_cpu():
     """Estimate CPU utilization from per-core cpuidle counters.
@@ -186,6 +246,7 @@ def status_payload():
             "temperature": battery_temp,
         },
         "cpu": {"usagePercent": read_cpu()},
+        "network": read_network(),
         "memory": {"percent": (read_memory() or {}).get("percent")},
         "storage": {"percent": (read_storage() or {}).get("percent")},
         "temperature": {
