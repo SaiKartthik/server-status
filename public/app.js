@@ -92,6 +92,14 @@ function render(data) {
   setText("storagePercent", storage.percent == null ? "--" : Math.round(storage.percent));
   setMeter("storageMeter", storage.percent);
 
+  // Network counters are sampled by the Python API on each one-second poll.
+  const network = data.network || {};
+  const formatSpeed = value => value == null || !Number.isFinite(Number(value))
+    ? "--" : Number(value).toFixed(2);
+  setText("downloadSpeed", formatSpeed(network.downloadMbps));
+  setText("uploadSpeed", formatSpeed(network.uploadMbps));
+  setText("networkInterface", network.interface ? `Interface: ${network.interface}` : "Waiting for network counters");
+
   const temp = data.temperature?.celsius ?? battery.temperature ?? null;
   setText("deviceTemp", temp == null ? "--" : Number(temp).toFixed(1));
   setText("deviceTempSource", data.temperature?.source || "Sensor data when available");
